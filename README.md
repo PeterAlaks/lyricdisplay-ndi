@@ -38,6 +38,8 @@ npx electron . --host 127.0.0.1 --port 9137 --app-url http://localhost:5173 --no
 | `--user-data-dir <path>` | `<appData>/LyricDisplay/NDI/User Data` | Managed Electron and Chromium state directory |
 | `--no-hash` | _(hash routing)_ | Use path-based routing (for dev with Vite) |
 
+The main LyricDisplay app supplies `--app-url` automatically, including a custom production server port selected under **Preferences → Advanced → Production Server Port**. Port 4000 is only the standalone fallback. When launching the companion manually, set `--app-url` to LyricDisplay's currently active URL.
+
 ## Building
 
 ```bash

@@ -11,6 +11,13 @@ import {
   resolveCompanionUserDataDir,
 } from '../src/userData.js';
 
+test('accepts a custom LyricDisplay backend URL', () => {
+  assert.equal(
+    parseArgs(['companion', '--app-url', 'http://127.0.0.1:4567']).appUrl,
+    'http://127.0.0.1:4567'
+  );
+});
+
 test('parses managed user-data paths in both Electron argument forms', () => {
   assert.equal(parseArgs(['electron', '.', '--user-data-dir', 'C:/managed/data']).userDataDir, 'C:/managed/data');
   assert.equal(parseArgs(['companion', '--user-data-dir=C:/managed/data']).userDataDir, 'C:/managed/data');
