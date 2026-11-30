@@ -4,10 +4,12 @@ Headless Electron application that broadcasts [LyricDisplay](https://github.com/
 
 ## How it works
 
-1. The main LyricDisplay app launches this companion automatically.
-2. The companion opens invisible (offscreen) browser windows that load the same output pages you see on screen.
-3. Each frame is captured at an explicit 1.0 device scale via Chromium's offscreen rendering and sent over NDI using [Grandi 2](https://www.npmjs.com/package/grandi) and the NDI SDK 6 runtime.
-4. NDI receivers on the local network (OBS, vMix, Wirecast, etc.) pick up the streams with full transparency support.
+1. The main LyricDisplay app launches this companion automatically. The first process is the **coordinator**: it serves the main app's IPC commands and aggregates telemetry.
+2. For each enabled output the coordinator starts a **render worker**, which is the same executable run with `--render-worker`. Each worker is a separate Electron instance with its own GPU process, so heavy outputs render in parallel instead of queueing behind one software compositor thread. A worker that exits unexpectedly is restarted, up to 3 times per minute, without affecting other outputs.
+3. A worker opens an invisible (offscreen) browser window that loads the same output page you see on screen. Chromium only paints when content changes; each paint is captured at an explicit 1.0 device scale.
+4. Frames go through a latest-frame pump to [Grandi 2](https://www.npmjs.com/package/grandi) and the NDI SDK 6 runtime. NDI's video clock paces sends, the newest frame always wins, and the last frame is re-sent while a slide is static, so receivers that connect later still get a picture.
+5. Chromium paints premultiplied alpha, but NDI's BGRA format is straight alpha, so each new frame is converted once before sending. Frames that stay fully opaque for a second are sent as BGRX, which lets NDI skip alpha encoding.
+6. NDI receivers on the local network (OBS, vMix, Wirecast, etc.) pick up the streams with full transparency support.
 
 ## Installation
 
@@ -60,13 +62,21 @@ Bumps the version, commits, tags, and pushes. GitHub Actions builds and uploads 
 
 ```
 src/
-  main.js           – Electron entry point
-  cli.js            – CLI argument parser
+  main.js           – Electron entry point (coordinator or render worker mode)
+  cli.js            – CLI parsing, worker launch arguments, output configuration
   settings.js       – Persistent settings (electron-store)
-  outputManager.js  – Offscreen BrowserWindow lifecycle and frame capture
+  ipc.js            – TCP JSON-line protocol server for the main app
+  ipcProtocol.js    – Protocol helpers, including the coordinator/worker channel
+  outputManager.js  – Coordinator: supervises one render worker per output
+  renderWorker.js   – One output: offscreen window, paint capture, NDI sender
+  framePipeline.js  – Latest-frame pump, straight-alpha conversion, BGRA/BGRX choice
+  outputStats.js    – Cadence statistics, health warnings, telemetry aggregation
   ndiSender.js      – grandi NDI sender wrapper
-  ipc.js            – TCP JSON-line protocol server
 ```
+
+Workers talk to the coordinator over a loopback socket authenticated with a per-launch token. Commands do not go over stdin because Electron's main-process stdin is not a usable pipe on Windows. When the coordinator exits, the socket closes and every worker shuts itself down. Worker launch arguments always use the `--switch=value` form, because Electron exits before running any JavaScript when a URL positional is followed by another positional.
+
+`npm test` covers the pump, alpha conversion, telemetry, CLI, and protocol logic. The offscreen smoke test (`npm run test:offscreen`) checks real frame capture.
 
 ## Trademarks
 

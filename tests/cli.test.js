@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseArgs } from '../src/cli.js';
+import { buildOutputUrl, buildRenderWorkerArgs, parseArgs, resolveOutputConfig } from '../src/cli.js';
 import {
   COMPANION_USER_DATA_ENV,
   configureCompanionUserData,
@@ -51,4 +51,57 @@ test('configures both persistent and Chromium session data before startup', () =
   } finally {
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
+});
+
+test('render workers receive their output configuration through a round-trippable CLI', () => {
+  const args = buildRenderWorkerArgs({
+    outputKey: 'output2',
+    outputConfig: { width: 1280, height: 720, framerate: 50, sourceName: 'Main "Lyrics" — Hall' },
+    appUrl: 'http://127.0.0.1:4567',
+    hashRouting: false,
+    userDataDir: 'C:/managed/data/Workers/output2',
+    channelPort: 51234,
+    workerId: 'w-7f3a',
+  });
+
+  // Electron exits (code 127) before running any JS when a URL positional is
+  // followed by another positional, so every worker argument must be a single
+  // `--switch` token.
+  assert.ok(args.every((arg) => arg.startsWith('--')), `positional worker argument in ${JSON.stringify(args)}`);
+
+  const parsed = parseArgs(['companion', ...args]);
+  assert.equal(parsed.renderWorker, true);
+  assert.equal(parsed.outputKey, 'output2');
+  assert.deepEqual(parsed.outputConfig, { width: 1280, height: 720, framerate: 50, sourceName: 'Main "Lyrics" — Hall' });
+  assert.equal(parsed.appUrl, 'http://127.0.0.1:4567');
+  assert.equal(parsed.hashRouting, false);
+  assert.equal(parsed.userDataDir, 'C:/managed/data/Workers/output2');
+  assert.equal(parsed.channelPort, 51234);
+  assert.equal(parsed.workerId, 'w-7f3a');
+});
+
+test('coordinator launches ignore malformed worker configuration', () => {
+  const parsed = parseArgs(['companion', '--output-config', '%%%not-base64-json%%%']);
+  assert.equal(parsed.renderWorker, false);
+  assert.equal(parsed.outputConfig, null);
+});
+
+test('output configuration resolves presets, custom sizes, and previous values', () => {
+  assert.deepEqual(resolveOutputConfig('output1', { resolution: '720p', framerate: 60, sourceName: 'A' }), {
+    width: 1280, height: 720, framerate: 60, sourceName: 'A',
+  });
+  assert.deepEqual(resolveOutputConfig('stage', { resolution: 'custom', customWidth: 1024, customHeight: 768 }), {
+    width: 1024, height: 768, framerate: 30, sourceName: 'LyricDisplay stage',
+  });
+  assert.deepEqual(
+    resolveOutputConfig('output1', { resolution: 'custom' }, { width: 800, height: 600, framerate: 25, sourceName: 'Prev' }),
+    { width: 800, height: 600, framerate: 25, sourceName: 'Prev' }
+  );
+});
+
+test('output URLs follow the requested routing mode', () => {
+  assert.equal(buildOutputUrl('http://127.0.0.1:4000', 'output1', true), 'http://127.0.0.1:4000/#/output1');
+  assert.equal(buildOutputUrl('http://127.0.0.1:4000', 'output7', false), 'http://127.0.0.1:4000/output7');
+  assert.equal(buildOutputUrl('http://127.0.0.1:4000', 'stage', false), 'http://127.0.0.1:4000/stage');
+  assert.equal(buildOutputUrl('http://127.0.0.1:4000', '../admin', false), null);
 });

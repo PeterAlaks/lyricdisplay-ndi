@@ -136,7 +136,14 @@ async function handleMessage(raw, socket) {
           version: app.getVersion(),
           protocolVersion: IPC_PROTOCOL_VERSION,
           engine: 'electron-offscreen',
-          capabilities: ['custom-outputs', 'per-output-stats', 'sha256-artifacts'],
+          capabilities: [
+            'custom-outputs',
+            'per-output-stats',
+            'sha256-artifacts',
+            'process-per-output',
+            'latest-frame-pump',
+            'straight-alpha',
+          ],
         },
       });
       break;
@@ -145,20 +152,18 @@ async function handleMessage(raw, socket) {
     case 'set_outputs': {
       // payload.outputs = { output1: {...}, output2: {...}, stage: {...} }
       const outputs = payload?.outputs || {};
-      const failedOutputs = [];
-      for (const [key, config] of Object.entries(outputs)) {
-        if (config?.enabled) {
-          if (isOutputEnabled(key)) {
-            const updated = await updateOutputConfig(key, config);
-            if (!updated) failedOutputs.push(key);
-          } else {
-            const enabled = await enableOutput(key, config);
-            if (!enabled) failedOutputs.push(key);
-          }
-        } else {
+      // Outputs are independent workers, so start/stop them in parallel.
+      const results = await Promise.all(Object.entries(outputs).map(async ([key, config]) => {
+        if (!config?.enabled) {
           await disableOutput(key);
+          return null;
         }
-      }
+        const ok = isOutputEnabled(key)
+          ? await updateOutputConfig(key, config)
+          : await enableOutput(key, config);
+        return ok ? null : key;
+      }));
+      const failedOutputs = results.filter(Boolean);
       if (failedOutputs.length > 0) {
         reply(socket, { type: 'error', seq, payload: { message: `failed to enable outputs: ${failedOutputs.join(', ')}` } });
       } else {
